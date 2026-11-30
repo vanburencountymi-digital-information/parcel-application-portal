@@ -2,6 +2,22 @@
 
 <!-- version list -->
 
+## v1.7.0 (2026-11-30)
+
+### Documentation
+
+- Rewrite README introduction
+  ([`e6d1694`](https://github.com/vanburencountymi-digital-information/parcel-application-portal/commit/e6d169444bfa44f4355d585d45238542ff683806))
+
+### Features
+
+- Add ParcelSnapshot model
+  ([`20f2326`](https://github.com/vanburencountymi-digital-information/parcel-application-portal/commit/20f232698bf62727d20be1ce5cdbe27b9f3bcc67))
+
+- Parse parcel values and build parcel details through a shared serializer
+  ([`fd01222`](https://github.com/vanburencountymi-digital-information/parcel-application-portal/commit/fd01222cb642495b145cb4b99a77435b973523f0))
+
+
 ## v1.6.0 (2026-11-24)
 
 ### Features
