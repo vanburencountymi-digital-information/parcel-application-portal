@@ -15,9 +15,10 @@ import requests
 from django.conf import settings
 from rest_framework import serializers
 
+from . import limits
 from .exceptions import ParcelNotFoundError, ParcelServiceError
 from .serializers import ParcelDetailSerializer, ParcelSearchResponseSerializer
-from .types import ParcelDetail, ParcelSearchResult
+from .types import ParcelSearchResult
 
 MIN_QUERY_LENGTH = 2
 MAX_SEARCH_LIMIT = 50
@@ -64,13 +65,19 @@ class ParcelClient:
         payload = self._get(SEARCH_PATH, params={"q": query, "limit": limit})
         return self._parse_or_raise(ParcelSearchResponseSerializer(data=payload))
 
-    def get_parcel_by_id(self, parcel_id: int) -> ParcelDetail:
+    def get_parcel_by_id(
+        self,
+        parcel_id: int,
+        *,
+        serializer_class: type[ParcelDetailSerializer] = ParcelDetailSerializer,
+    ) -> Any:
         """Fetch one parcel by the parcel service's id.
 
         Takes: `parcel_id`, an int only. Callers holding text (a URL, a form) convert it
-        first, with a `<int:...>` URL pattern or an IntegerField.
-        Returns: the `ParcelDetail`.
-        Raises: `ValueError` if `parcel_id` isn't a non-negative int; `ParcelNotFoundError`
+        first, with a `<int:...>` URL pattern or an IntegerField. `serializer_class` decides
+        what is built from the response.
+        Returns: what that serializer's `save()` returns; by default a dict of parcel fields.
+        Raises: `ValueError` if `parcel_id` isn't an int in range; `ParcelNotFoundError`
         if the service has no such parcel; `ParcelServiceError` for any other failure.
         """
         self._verify_parcel_id(parcel_id)
@@ -81,7 +88,7 @@ class ParcelClient:
             if exc.status_code == HTTPStatus.NOT_FOUND:
                 raise ParcelNotFoundError("No parcel found with that id.") from exc
             raise
-        return self._parse_or_raise(ParcelDetailSerializer(data=payload, parcel_id=parcel_id))
+        return self._parse_or_raise(serializer_class(data=payload, parcel_id=parcel_id))
 
     @staticmethod
     def _parse_or_raise(serializer: serializers.BaseSerializer[Any]) -> Any:
@@ -106,12 +113,14 @@ class ParcelClient:
 
     @staticmethod
     def _verify_parcel_id(parcel_id: int) -> None:
-        """Takes: a parcel id. Raises: `ValueError` unless it is a non-negative int."""
+        """Takes: a parcel id. Raises: `ValueError` unless it is an int in range."""
         # The parcel service doesn't reject non-integer ids: they reach its SQL and come back
         # as a 500, so a bad id must never leave this process. `type(...) is not int`, not
         # `isinstance`, because bool is a subclass of int and True would pass as parcel 1.
-        if type(parcel_id) is not int or parcel_id < 0:
-            raise ValueError(f"parcel_id must be a non-negative integer, got {parcel_id!r}.")
+        if type(parcel_id) is not int or not 0 <= parcel_id <= limits.MAX_PARCEL_ID:
+            raise ValueError(
+                f"parcel_id must be an integer from 0 to {limits.MAX_PARCEL_ID}, got {parcel_id!r}."
+            )
 
     def _build_url(self, path: str) -> str:
         """Takes: a route such as SEARCH_PATH. Returns: the full URL on the parcel service.
@@ -151,5 +160,6 @@ class ParcelClient:
 
         try:
             return response.json()
-        except ValueError as exc:
+        # RecursionError: JSON nested too deeply for Python to decode.
+        except (ValueError, RecursionError) as exc:
             raise ParcelServiceError("Parcel service sent a response that isn't JSON.") from exc

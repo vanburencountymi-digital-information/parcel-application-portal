@@ -9,7 +9,9 @@ from parameterized import parameterized
 
 from parcels.client import ParcelClient
 from parcels.exceptions import ParcelNotFoundError, ParcelServiceError
-from parcels.types import ParcelDetail, ParcelSearchResult
+from parcels.serializers import ParcelDetailSerializer
+from parcels.tests.helpers import GEOMETRY, PROPERTIES
+from parcels.types import ParcelSearchResult
 
 BASE_URL = "https://parcels.example.test"
 
@@ -22,24 +24,7 @@ SEARCH_ROW = {
     "zip": "49064",
 }
 
-DETAIL: dict[str, Any] = {
-    "type": "Feature",
-    "properties": {
-        "parcel_no": "80-99-035-009-40",
-        "address": "MAIN ST",
-        "city": "TESTVILLE",
-        "state": "MI",
-        "zip": "49064",
-        "owner_name": "TEST OWNER & SPOUSE TRUST",
-        "owner_address": "6 TEST CT",
-        "owner_city": "BOLINGBROOK",
-        "owner_state": "IL",
-        "owner_zip": 60490,
-        "acres": 1.5,
-        "class": "402",
-    },
-    "geometry": {"type": "MultiPolygon", "coordinates": []},
-}
+DETAIL: dict[str, Any] = {"type": "Feature", "properties": PROPERTIES, "geometry": GEOMETRY}
 
 
 def _response(*, status: int = 200, payload: Any = None, bad_json: bool = False) -> MagicMock:
@@ -80,7 +65,7 @@ class ParcelClientSearchTests(SimpleTestCase):
             [
                 ParcelSearchResult(
                     id=56408,
-                    parcel_no="80-99-035-009-40",
+                    parcel_number="80-99-035-009-40",
                     address="MAIN ST",
                     owner_name="TEST OWNER & SPOUSE TRUST",
                     city="TESTVILLE",
@@ -134,31 +119,26 @@ class ParcelClientGetTests(SimpleTestCase):
         parcel = client.get_parcel_by_id(56408)
 
         self.assertEqual(
-            parcel,
-            ParcelDetail(
-                id=56408,
-                parcel_no="80-99-035-009-40",
-                address="MAIN ST",
-                city="TESTVILLE",
-                state="MI",
-                zip_code="49064",
-                owner_name="TEST OWNER & SPOUSE TRUST",
-                owner_address="6 TEST CT",
-                owner_city="BOLINGBROOK",
-                owner_state="IL",
-                owner_zip_code="60490",
-                acres=1.5,
-                property_class="402",
-                geometry={"type": "MultiPolygon", "coordinates": []},
-            ),
+            (parcel["source_record_id"], parcel["parcel_number"]), (56408, "80-99-035-009-40")
         )
         self.assertEqual(session.get.call_args.args[0], f"{BASE_URL}/api/parcels/56408")
+
+    def test_serializer_class_decides_what_is_returned(self) -> None:
+        class NumberOnlySerializer(ParcelDetailSerializer):
+            def create(self, validated_data: dict[str, Any]) -> str:
+                return str(validated_data["properties"]["parcel_number"])
+
+        client, _session = _client(_response(payload=DETAIL))
+
+        result = client.get_parcel_by_id(1, serializer_class=NumberOnlySerializer)
+
+        self.assertEqual(result, "80-99-035-009-40")
 
     def test_restores_leading_zero_on_integer_zip(self) -> None:
         detail = {**DETAIL, "properties": {**DETAIL["properties"], "owner_zip": 2134}}
         client, _session = _client(_response(payload=detail))
 
-        self.assertEqual(client.get_parcel_by_id(1).owner_zip_code, "02134")
+        self.assertEqual(client.get_parcel_by_id(1)["owner_zip_code"], "02134")
 
     def test_missing_acres_and_geometry_are_none(self) -> None:
         properties = {k: v for k, v in DETAIL["properties"].items() if k != "acres"}
@@ -166,13 +146,14 @@ class ParcelClientGetTests(SimpleTestCase):
 
         parcel = client.get_parcel_by_id(1)
 
-        self.assertIsNone(parcel.acres)
-        self.assertIsNone(parcel.geometry)
+        self.assertIsNone(parcel["acres"])
+        self.assertIsNone(parcel["geometry"])
 
     @parameterized.expand(
         [
             ("text_with_dash", "49026-9606"),
             ("digit_string", "56408"),
+            ("too_large_to_store", 2_147_483_648),
             ("negative", -1),
             ("empty", ""),
             ("sql", "1; DROP TABLE geo.parcels"),
@@ -181,7 +162,7 @@ class ParcelClientGetTests(SimpleTestCase):
             ("bool", True),
         ]
     )
-    def test_rejects_anything_but_a_non_negative_int_without_calling_the_service(
+    def test_rejects_a_bad_parcel_id_without_calling_the_service(
         self, _name: str, parcel_id: Any
     ) -> None:
         client, session = _client(_response(payload=DETAIL))
@@ -190,6 +171,14 @@ class ParcelClientGetTests(SimpleTestCase):
             client.get_parcel_by_id(parcel_id)
 
         session.get.assert_not_called()
+
+    def test_json_nested_too_deeply_to_decode_raises_service_error(self) -> None:
+        response = _response()
+        response.json.side_effect = RecursionError("too deep")
+        client, _session = _client(response)
+
+        with self.assertRaises(ParcelServiceError):
+            client.get_parcel_by_id(1)
 
     def test_404_raises_not_found(self) -> None:
         client, _session = _client(_response(status=404))

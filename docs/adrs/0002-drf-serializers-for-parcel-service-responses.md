@@ -14,9 +14,11 @@ client first parsed all of this by hand, mixing fetching and parsing in one plac
 
 Add `djangorestframework` (and its mypy stubs) and parse every parcel service response
 with serializers in `parcels/serializers.py`. The client only checks its inputs and
-fetches; it hands the JSON to a serializer, and `save()` returns our own types
-(`ParcelSearchResult`, `ParcelDetail`). A response that fails validation raises
-`ParcelServiceError`.
+fetches; it hands the JSON to a serializer and returns what `save()` returns. Search
+gives `ParcelSearchResult` rows. Detail gives a dict under our field names, and the caller
+may pass a subclass of `ParcelDetailSerializer` to build something else from it
+(`applications` builds a `ParcelSnapshot`), so there is no separate parcel detail type to
+keep in step with the model. A response that fails validation raises `ParcelServiceError`.
 
 ## Alternatives considered
 
