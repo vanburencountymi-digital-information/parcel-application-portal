@@ -7,6 +7,7 @@ from django_fsm import FSMField, FSMModelMixin, transition
 from django_fsm_log.decorators import fsm_log_by, fsm_log_description
 
 from assessing.models import AssessingUnit, Assessor
+from parcels import limits
 
 if TYPE_CHECKING:
     from authentication.models import User
@@ -198,3 +199,102 @@ class ApplicationHold(models.Model):
         Returns: bool.
         """
         return self.released_at is None
+
+
+class ParcelSnapshot(models.Model):
+    """A copy of one parent parcel, taken when the assessor picked it.
+
+    The parcel service's data can change after an application is approved, so each application
+    keeps its own copy. The same parcel can appear in many applications, once in each.
+
+    - `parcel_number`: source of truth, identifies the parcel within an application.
+    - `source_record_id`: parcel service's id for the record when the copy was taken.
+
+    Uniqueness uses `parcel_number`, not `source_record_id`: the service's ids are not stable
+    (one parcel number has had two), so an id rule could let a parcel be listed twice.
+
+    Every field except `application` and `fetched_at` comes from the parcel service through
+    `ParcelSnapshotSerializer`.
+    """
+
+    application = models.ForeignKey(
+        Application, on_delete=models.PROTECT, related_name="parent_parcels"
+    )
+    source_record_id = models.PositiveIntegerField()
+    parcel_number = models.CharField(max_length=limits.PARCEL_NUMBER_MAX_LENGTH)
+    fetched_at = models.DateTimeField(default=timezone.now)
+    address = models.CharField(max_length=limits.ADDRESS_MAX_LENGTH, blank=True, default="")
+    city = models.CharField(max_length=limits.CITY_MAX_LENGTH, blank=True, default="")
+    state = models.CharField(max_length=limits.STATE_MAX_LENGTH, blank=True, default="")
+    zip_code = models.CharField(max_length=limits.ZIP_CODE_MAX_LENGTH, blank=True, default="")
+    owner_name = models.CharField(max_length=limits.OWNER_NAME_MAX_LENGTH, blank=True, default="")
+    owner_address = models.CharField(max_length=limits.ADDRESS_MAX_LENGTH, blank=True, default="")
+    owner_city = models.CharField(max_length=limits.CITY_MAX_LENGTH, blank=True, default="")
+    owner_state = models.CharField(max_length=limits.STATE_MAX_LENGTH, blank=True, default="")
+    owner_zip_code = models.CharField(max_length=limits.ZIP_CODE_MAX_LENGTH, blank=True, default="")
+    property_class = models.CharField(
+        max_length=limits.PROPERTY_CLASS_MAX_LENGTH, blank=True, default=""
+    )
+    acres = models.FloatField(null=True, blank=True)
+    # Dollars. `state_assessed_value` and `equalized_value_latest_year` come from two service
+    # fields that have matched so far. Both are for the latest assessment year the service had
+    # when the copy was taken; the `_prev` fields count back from that year.
+    taxable_value = models.DecimalField(
+        max_digits=limits.DOLLARS_MAX_DIGITS,
+        decimal_places=limits.DOLLARS_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    state_assessed_value = models.DecimalField(
+        max_digits=limits.DOLLARS_MAX_DIGITS,
+        decimal_places=limits.DOLLARS_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    equalized_value_latest_year = models.DecimalField(
+        max_digits=limits.DOLLARS_MAX_DIGITS,
+        decimal_places=limits.DOLLARS_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    equalized_value_1_year_prev = models.DecimalField(
+        max_digits=limits.DOLLARS_MAX_DIGITS,
+        decimal_places=limits.DOLLARS_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    equalized_value_2_years_prev = models.DecimalField(
+        max_digits=limits.DOLLARS_MAX_DIGITS,
+        decimal_places=limits.DOLLARS_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    equalized_value_3_years_prev = models.DecimalField(
+        max_digits=limits.DOLLARS_MAX_DIGITS,
+        decimal_places=limits.DOLLARS_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    equalized_value_4_years_prev = models.DecimalField(
+        max_digits=limits.DOLLARS_MAX_DIGITS,
+        decimal_places=limits.DOLLARS_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    geometry = models.JSONField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["application", "parcel_number"],
+                name="parcelsnapshot_app_cannot_list_parcel_no_twice",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        """The parcel number, like "80-01-001-001-00".
+
+        Returns: str.
+        """
+        return self.parcel_number

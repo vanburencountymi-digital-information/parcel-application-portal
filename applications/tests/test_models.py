@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
@@ -8,8 +9,12 @@ from django_fsm import TransitionNotAllowed
 from django_fsm_log.models import StateLog
 from parameterized import parameterized
 
-from applications.models import Application, ApplicationHold
-from applications.tests.factories import ApplicationFactory, ApplicationHoldFactory
+from applications.models import Application, ApplicationHold, ParcelSnapshot
+from applications.tests.factories import (
+    ApplicationFactory,
+    ApplicationHoldFactory,
+    ParcelSnapshotFactory,
+)
 from assessing.tests.factories import AssessorFactory
 
 Status = Application.Status
@@ -203,3 +208,78 @@ class ApplicationHoldTests(TestCase):
         )
 
         self.assertFalse(hold.is_open)
+
+
+class ParcelSnapshotTests(TestCase):
+    snapshot: ParcelSnapshot
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.snapshot = ParcelSnapshotFactory.create()
+
+    def test_str_is_the_parcel_number(self) -> None:
+        self.assertEqual(str(self.snapshot), self.snapshot.parcel_number)
+
+    def test_fetched_at_defaults_to_now(self) -> None:
+        self.assertLess(timezone.now() - self.snapshot.fetched_at, timedelta(minutes=1))
+
+    def test_only_parcel_number_and_source_record_id_are_needed(self) -> None:
+        self.snapshot.refresh_from_db()
+        self.assertIsNone(self.snapshot.acres)
+        self.assertIsNone(self.snapshot.geometry)
+        self.assertIsNone(self.snapshot.state_assessed_value)
+        self.assertIsNone(self.snapshot.taxable_value)
+        self.assertEqual(
+            (self.snapshot.address, self.snapshot.owner_name, self.snapshot.owner_zip_code),
+            ("", "", ""),
+        )
+
+    def test_optional_fields_are_saved(self) -> None:
+        snapshot = ParcelSnapshotFactory.create(with_all_fields=True)
+
+        snapshot.refresh_from_db()
+        self.assertEqual(snapshot.owner_name, "Pat Example")
+        self.assertEqual(snapshot.acres, 2.5)
+        self.assertEqual(snapshot.state_assessed_value, Decimal("56100"))
+        self.assertEqual(snapshot.equalized_value_latest_year, Decimal("55500"))
+        self.assertEqual(snapshot.equalized_value_4_years_prev, Decimal("52000"))
+        self.assertIsNotNone(snapshot.geometry)
+
+    def test_application_lists_its_parent_parcels_in_the_order_added(self) -> None:
+        application = self.snapshot.application
+        second = ParcelSnapshotFactory.create(application=application)
+
+        self.assertEqual(list(application.parent_parcels.all()), [self.snapshot, second])
+
+    def test_same_parcel_number_twice_in_one_application_is_rejected(self) -> None:
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ParcelSnapshotFactory.create(
+                application=self.snapshot.application,
+                parcel_number=self.snapshot.parcel_number,
+            )
+
+    def test_same_parcel_number_under_a_different_source_record_id_is_still_rejected(self) -> None:
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ParcelSnapshotFactory.create(
+                application=self.snapshot.application,
+                parcel_number=self.snapshot.parcel_number,
+                source_record_id=self.snapshot.source_record_id + 1,
+            )
+
+    def test_same_source_record_id_with_a_different_parcel_number_is_allowed(self) -> None:
+        ParcelSnapshotFactory.create(
+            application=self.snapshot.application, source_record_id=self.snapshot.source_record_id
+        )
+
+        self.assertEqual(self.snapshot.application.parent_parcels.count(), 2)
+
+    def test_same_parcel_can_be_in_different_applications(self) -> None:
+        ParcelSnapshotFactory.create(parcel_number=self.snapshot.parcel_number)
+
+        self.assertEqual(
+            ParcelSnapshot.objects.filter(parcel_number=self.snapshot.parcel_number).count(), 2
+        )
+
+    def test_application_cannot_be_deleted_while_it_has_parent_parcels(self) -> None:
+        with self.assertRaises(ProtectedError):
+            self.snapshot.application.delete()

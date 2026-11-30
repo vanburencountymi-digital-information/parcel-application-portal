@@ -1,10 +1,11 @@
 from datetime import timedelta
+from decimal import Decimal
 
 from django.utils import timezone
-from factory import LazyAttribute, LazyFunction, SelfAttribute, SubFactory, Trait
+from factory import LazyAttribute, LazyFunction, SelfAttribute, Sequence, SubFactory, Trait
 from factory.django import DjangoModelFactory
 
-from applications.models import Application, ApplicationHold
+from applications.models import Application, ApplicationHold, ParcelSnapshot
 from assessing.tests.factories import AssessingUnitFactory, AssessorFactory
 from common.tests.factories import UserFactory
 
@@ -46,3 +47,44 @@ class ApplicationHoldFactory(DjangoModelFactory[ApplicationHold]):
             released_by=SubFactory(UserFactory),
             released_at=LazyAttribute(lambda hold: hold.placed_at + timedelta(hours=1)),
         )
+
+
+class ParcelSnapshotFactory(DjangoModelFactory[ParcelSnapshot]):
+    """A saved parent parcel on a new draft application, with only the required fields.
+
+    Parcel numbers and source record ids are sequences, so two snapshots never clash. Takes:
+    any field, or `with_all_fields=True` to also fill in every optional field (address, owner,
+    values, geometry and so on).
+    """
+
+    class Meta:
+        model = ParcelSnapshot
+
+    class Params:
+        with_all_fields = Trait(
+            address="123 Main St",
+            city="Paw Paw",
+            state="MI",
+            zip_code="49079",
+            owner_name="Pat Example",
+            owner_address="PO Box 9",
+            owner_city="Paw Paw",
+            owner_state="MI",
+            owner_zip_code="49079",
+            property_class="401",
+            acres=2.5,
+            taxable_value=Decimal("41000"),
+            state_assessed_value=Decimal("56100"),
+            equalized_value_latest_year=Decimal("55500"),
+            equalized_value_1_year_prev=Decimal("55000"),
+            equalized_value_2_years_prev=Decimal("54000"),
+            equalized_value_3_years_prev=Decimal("53000"),
+            equalized_value_4_years_prev=Decimal("52000"),
+            geometry=LazyFunction(
+                lambda: {"type": "Polygon", "coordinates": [[[0, 0], [0, 1], [1, 1], [0, 0]]]}
+            ),
+        )
+
+    application = SubFactory(ApplicationFactory)
+    source_record_id = Sequence(lambda n: 30000 + n)
+    parcel_number = Sequence(lambda n: f"80-01-{n:03d}-001-00")
