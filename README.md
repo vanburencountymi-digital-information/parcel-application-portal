@@ -1,13 +1,12 @@
 # Parcel Application Portal
 
-Django 6 project scaffold: Postgres, media via `django-storages` (S3-compatible —
-local dev exercises this against [Garage](https://garagehq.deuxfleurs.fr/), prod
-against a real S3-style bucket), `django-crispy-forms` + Bootstrap5 for forms, a
-DB-backed background worker (`django-tasks`), object-level RBAC
-(`django-guardian`), and a timestamped, reject/return-to-previous-step workflow
-story (`django-fsm-2` + `django-fsm-log`) for the eventual application-review
-process. No parcel/GIS table yet — the `addresses` app is just entry + Census Geocoder
-verification of a free-text address.
+Django 6 application to capture requests for splits, combinations, and boundary line adjustments, including:
+- fetching Parcel details from the API
+- S3 compatible media handling via `django-storages` (with Garage for testing)
+- `django-crispy-forms` + Bootstrap5 for forms
+- a DB-backed background worker (`django-tasks`)
+- object-level RBAC (`django-guardian`)
+- timestamped, reject/return-to-previous-step workflow story (`django-fsm-2` + `django-fsm-log`) for the application-review process.
 
 ## Getting started
 
